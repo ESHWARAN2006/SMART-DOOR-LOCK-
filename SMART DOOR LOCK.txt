@@ -1,0 +1,164 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <Keypad.h>
+#include <EEPROM.h>
+#include <Servo.h>
+
+// **PIN DEFINITIONS**
+#define SERVO_PIN 10    // Servo Motor Pin
+#define BUZZER_PIN 11   // Buzzer Pin
+#define EEPROM_ADDRESS 0 // EEPROM storage location for password
+
+// **LCD Setup**
+LiquidCrystal_I2C lcd(0x27, 16, 2);  // Change to (0x3F, 16, 2) if needed
+
+// **Servo Setup**
+Servo lockServo;
+
+// **Keypad Setup (3x4 Configuration)**
+const byte ROWS = 4;
+const byte COLS = 3;
+char keys[ROWS][COLS] = {
+  {'1', '2', '3'},
+  {'4', '5', '6'},
+  {'7', '8', '9'},
+  {'*', '0', '#'}
+};
+byte rowPins[ROWS] = {9, 8, 7, 6};  
+byte colPins[COLS] = {5, 4, 3};  // **Only 3 columns now**
+
+Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
+
+char storedPassword[5];  
+char enteredCode[5];  
+byte index = 0;
+bool changeMode = false;
+
+void setup() {
+  Serial.begin(9600);
+  lcd.init();
+  lcd.backlight();
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+  lockServo.attach(SERVO_PIN);
+  lockServo.write(0); // Locked position
+
+  // **Read password from EEPROM**
+  EEPROM.get(EEPROM_ADDRESS, storedPassword);
+  storedPassword[4] = '\0';  // Ensure it's properly terminated
+
+  // **If EEPROM is empty, set default password**
+  if (storedPassword[0] == 0xFF || storedPassword[0] == '\0') {
+    strcpy(storedPassword, "1234");
+    EEPROM.put(EEPROM_ADDRESS, storedPassword);
+  }
+
+  // **Print password on Serial Monitor for debugging**
+  Serial.println("System Starting...");
+  Serial.print("Stored Password: ");
+  Serial.println(storedPassword);  // Debug print to check EEPROM data
+
+  lcd.setCursor(0, 0);
+  lcd.print("Enter Code:");
+  lcd.setCursor(0, 1);
+}
+
+void loop() {
+  char key = keypad.getKey();
+
+  if (key) {
+    Serial.print("Key Pressed: ");
+    Serial.println(key);
+
+    if (key == '*' && index == 0) {  // **Change Password Mode**
+      changeMode = true;
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Enter Old Pwd:");
+      lcd.setCursor(0, 1);
+      index = 0;
+      return;
+    }
+
+    if (index < 4) {  
+      enteredCode[index] = key;
+      lcd.setCursor(index, 1);
+      lcd.print('*');  
+      index++;
+    }
+
+    if (index == 4) {
+      enteredCode[4] = '\0'; // Ensure termination
+
+      lcd.clear();
+      lcd.setCursor(0, 0);
+
+      if (changeMode) {  // **Password Change Mode**
+        if (strcmp(enteredCode, storedPassword) == 0) {  // **Check if old password is correct**
+          lcd.print("New Password:");
+          lcd.setCursor(0, 1);
+          index = 0;
+
+          while (index < 4) {
+            char newKey = keypad.getKey();
+            if (newKey) {
+              enteredCode[index] = newKey;
+              lcd.setCursor(index, 1);
+              lcd.print('*');  
+              index++;
+            }
+          }
+
+          enteredCode[4] = '\0';  
+          strcpy(storedPassword, enteredCode);
+          EEPROM.put(EEPROM_ADDRESS, storedPassword);
+
+          Serial.print("New Password Set: ");
+          Serial.println(storedPassword);
+
+          lcd.clear();
+          lcd.setCursor(0, 0);
+          lcd.print("Password Saved!");
+          delay(2000);
+        } else {
+          lcd.print("Wrong Password!");
+          soundBuzzer(2);
+          delay(2000);
+        }
+        changeMode = false;  
+      } 
+      else {  // **Check Password**
+        if (strcmp(enteredCode, storedPassword) == 0) {
+          lcd.print("Access Granted");
+          Serial.println("Access Granted");
+
+          lockServo.write(180); // **Unlock Position**
+          delay(5000); // **Keep unlocked for 5 sec**
+          lockServo.write(0); // **Lock again**
+          
+        } else {
+          lcd.print("Access Denied");
+          Serial.println("Access Denied");
+          soundBuzzer(3); 
+        }
+        delay(2000);
+      }
+
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Enter Code:");
+      lcd.setCursor(0, 1);
+      index = 0;  
+    }
+  }
+}
+
+void soundBuzzer(int times) {
+  for (int i = 0; i < times; i++) {
+    digitalWrite(BUZZER_PIN, HIGH);
+    delay(200);
+    digitalWrite(BUZZER_PIN, LOW);
+    delay(200);
+  }
+}
